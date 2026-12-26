@@ -1,0 +1,8 @@
+{
+  "version": "0.5.3",
+  "bundleVersion": "1.0.24",
+  "originalKernelSha256": "92af6143b19b2b7b23788d7437ab0a86394647f5f6db03c5a5350da1dedacb1e",
+  "patchedKernelSha256": "7f5a01f9f37dbc6b9679903c3f30b1a30aad38491bc647649bf73a8ba2fe5c11",
+  "policySha256": "c205f69eba8e7b6bd60b8107ec897cbb06fe194a7c339a087c747ebe2ba34b53",
+  "kernelMarker": "XUN_CONTEXT_TIDE_0_5_3_KERNEL_ADAPTER"
+}

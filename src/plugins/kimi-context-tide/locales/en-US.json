@@ -1,0 +1,17 @@
+{
+  "displayName": "Context Tide · Xiaodaigua Edition",
+  "shortDescription": "Off by default; manual enable, auto-off on game exit",
+  "longDescription": "Uses native Kimi compaction by default. The tide plugin stays completely inactive unless the user explicitly enables it while Slay the Spire 2 is running, and disarms automatically after game exit.",
+  "developerName": "Xiaodaigua",
+  "tryPrompts": [
+    "Enable the tide plugin",
+    "Turn off the tide plugin",
+    "Confirm the tide plugin is fully off"
+  ],
+  "skillOverrides": {
+    "kimi-context-tide": {
+      "displayName": "Context Tide · Xiaodaigua Edition",
+      "description": "User-enabled card tide; off by default and auto-off on game exit"
+    }
+  }
+}

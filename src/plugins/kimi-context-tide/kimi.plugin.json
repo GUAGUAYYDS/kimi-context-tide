@@ -1,0 +1,60 @@
+{
+  "$schema": "https://catalog.msh.team/misc/kimi.plugin.schema.json",
+  "name": "kimi-context-tide",
+  "version": "0.5.3",
+  "description": "自带同批内核潮汐适配 0.5.3 清单的自包含发行版：用户手动开启、游戏在跑、牌局回合三条件同时满足时，实测 200K 触发内核压缩并保留至少 15K 逐字原文尾；平时完全走原生自动压缩。",
+  "keywords": [
+    "context-compaction",
+    "handoff",
+    "context-tide",
+    "memory"
+  ],
+  "author": "小呆瓜",
+  "license": "MIT",
+  "skillInstructions": "默认关闭，禁止自动使用。用户说“开启潮汐／关闭潮汐／确认潮汐状态”时，UserPromptSubmit 钩子直接执行确定性开关（不需要模型猜参数）。核心 200K 触发与 ≥15K 逐字原文尾由同批 kimi-code-v2 内核潮汐适配 0.5.3 实现；没装该内核适配就不具备省 token 效果。未 arm 零动作；arm 回执只在心跳租约落盘后给出，退出由 arm 时启动的本地零模型监视器及时落盘关闭。",
+  "interface": {
+    "displayName": "上下文潮汐·小呆瓜版",
+    "shortDescription": "默认关闭；需同批内核 0.5.3 适配才真压",
+    "longDescription": "隔离修复版（0.5.3）：插件负责手动 arm、子进程自注册 PID 与心跳租约确认、本地监视与账本；同批内核潮汐适配负责牌局 200K 触发、≥15K 逐字原文尾和七段底账，并对摘要审计失败做同水位防重烧。未装内核适配时只有留证，不会有省 token 效果。",
+    "developerName": "小呆瓜",
+    "websiteURL": "",
+    "iconUrl": "",
+    "category": "PRODUCTIVITY",
+    "defaultLocale": "zh-CN",
+    "locales": "./locales/",
+    "tryPrompts": [
+      "开启潮汐插件",
+      "关闭潮汐插件",
+      "确认一下潮汐现在关干净了没有"
+    ],
+    "skillOverrides": {
+      "kimi-context-tide": {
+        "displayName": "上下文潮汐·小呆瓜版",
+        "description": "手动开启的牌局潮汐 0.5.3（配合同批内核适配）；默认关闭"
+      }
+    }
+  },
+  "skills": "./skills/",
+  "hooks": [
+    {
+      "event": "UserPromptSubmit",
+      "command": "python -c \"import os,runpy;runpy.run_path(os.path.join(os.environ['KIMI_PLUGIN_ROOT'],'scripts','tide.py'),run_name='__main__')\"",
+      "timeout": 30
+    },
+    {
+      "event": "PreCompact",
+      "command": "python -c \"import os,runpy;runpy.run_path(os.path.join(os.environ['KIMI_PLUGIN_ROOT'],'scripts','tide.py'),run_name='__main__')\"",
+      "timeout": 60
+    },
+    {
+      "event": "PostCompact",
+      "command": "python -c \"import os,runpy;runpy.run_path(os.path.join(os.environ['KIMI_PLUGIN_ROOT'],'scripts','tide.py'),run_name='__main__')\"",
+      "timeout": 30
+    },
+    {
+      "event": "Stop",
+      "command": "python -c \"import os,runpy;runpy.run_path(os.path.join(os.environ['KIMI_PLUGIN_ROOT'],'scripts','tide.py'),run_name='__main__')\"",
+      "timeout": 15
+    }
+  ]
+}

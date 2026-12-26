@@ -1,0 +1,158 @@
+--- a/kimi-code-v2/kernel-bundle.mjs
++++ b/kimi-code-v2/kernel-bundle.mjs
+@@ -1,3 +1,5 @@
++import { chooseCompactionMode, planTideCompactionCut, readTideGateForWire, stripAssistantUsageFromCompacted, verifyTideVerbatimTail, TIDE_LEDGER_INSTRUCTION, TIDE_MIN_TAIL_TOKENS, TIDE_TRIGGER_TOKENS, TIDE_LEDGER_SECTIONS } from './tide-kernel-policy.mjs';
++// XUN_CONTEXT_TIDE_0_5_2_KERNEL_ADAPTER
+ import { fileURLToPath as __cjsShimFileURLToPath } from 'node:url';
+ import { dirname as __cjsShimDirname } from 'node:path';
+ const __filename = __cjsShimFileURLToPath(import.meta.url);
+@@ -237605,6 +237607,9 @@
+ 	onDidFinishCompaction = this._onDidFinishCompaction.event;
+ 	strategy;
+ 	_compacting = null;
++	// { armedAt, tokenCount } of a tide compaction that failed validation; blocks
++	// further tide retries for this arm until a compaction succeeds or a new arm.
++	_tideFailed = null;
+ 	constructor(tokenCounting, toolSelect, agent, todo, telemetry, dispatcher, eventBus, loopService, states, wire, runGate) {
+ 		super();
+ 		this.tokenCounting = tokenCounting;
+@@ -237777,6 +237782,11 @@
+ 				agentId: this.agent.agentId
+ 			}));
+ 			const active = this.createActiveCompaction(data.source, tokenCount, data.source === "auto" ? this.activeTurnId : void 0, quiescence);
++			if (input.tide === true) {
++				active.task.tide = true;
++				active.task.tideTriggerTokens = input.tideTriggerTokens ?? 0;
++				active.task.tideArmedAt = input.tideArmedAt ?? null;
++			}
+ 			this._compacting = active.task;
+ 			active.task.abortController.signal.addEventListener("abort", () => this.cancelActive(active.task), { once: true });
+ 			this.compactionWorker(active.task, data).then(active.resolve, active.reject);
+@@ -237893,18 +237903,51 @@
+ 		const index = findLatestAssistantUsageIndex(history);
+ 		if (index < 0) return false;
+ 		const usedTokens = assistantUsageTotal(history[index]);
+-		if ((this.lastCompactedTokenCount === null || usedTokens > this.lastCompactedTokenCount) && this.strategy.shouldCompact(usedTokens)) return this.beginAutoCompaction(throwOnLimit);
++		const tideGate = this.tideGateNow();
++		const tideBlocked = tideGate.active === true && this.tideFailureBlocks(tideGate);
++		const modeGate = tideBlocked ? { ...tideGate, active: false, reason: "tide-failed-cooldown" } : tideGate;
++		const canTrigger = this.lastCompactedTokenCount === null || usedTokens > this.lastCompactedTokenCount;
++		const firstMode = chooseCompactionMode(modeGate, usedTokens, this.strategy.shouldCompact(usedTokens));
++		if (canTrigger && firstMode === "tide") return this.beginTideAutoCompaction(throwOnLimit, usedTokens, tideGate.armedAt);
++		if (canTrigger && firstMode === "native") return this.beginAutoCompaction(throwOnLimit);
+ 		if (history[index + 1]?.role !== "tool") return false;
+ 		const projected = this.usageAnchoredRequestTokens(history, index);
+-		if (projected === void 0 || !this.strategy.shouldCompact(projected)) return false;
++		if (projected === void 0) return false;
++		const projectedMode = chooseCompactionMode(modeGate, projected, this.strategy.shouldCompact(projected));
++		if (projectedMode === null) return false;
+ 		const attempts = this.states.get(fullCompactionToolBudgetCompactionsInTurnKey);
+ 		if (attempts >= this.strategy.maxOverflowCompactionAttempts) {
+ 			if (!throwOnLimit) return false;
+ 			throw new Error2(ErrorCodes.CONTEXT_OVERFLOW, "Tool results repeatedly triggered compaction in this turn.");
+ 		}
+-		if (!this.beginAutoCompaction(throwOnLimit)) return false;
++		if (projectedMode === "tide") {
++			if (!this.beginTideAutoCompaction(throwOnLimit, projected, tideGate.armedAt)) return false;
++		} else if (!this.beginAutoCompaction(throwOnLimit)) return false;
+ 		this.states.set(fullCompactionToolBudgetCompactionsInTurnKey, attempts + 1);
+ 		return true;
++	}
++	tideFailureBlocks(gate) {
++		const failed = this._tideFailed;
++		if (failed === null || failed === void 0) return false;
++		if (typeof gate.armedAt === "number" && gate.armedAt !== failed.armedAt) { this._tideFailed = null; return false; }
++		return true;
++	}
++	tideGateNow() {
++		try {
++			const wirePath = this.wire.journalPath() ?? this.wire.path ?? undefined;
++			return readTideGateForWire(wirePath);
++		} catch {
++			return { active: false, reason: "gate-error" };
++		}
++	}
++	beginTideAutoCompaction(throwOnLimit = true, usedTokens = 0, armedAt = null) {
++		if (this._compacting) return true;
++		const maxCompactions = this.strategy.maxCompactionPerTurn;
++		if (this.compactionCountInTurn >= maxCompactions) {
++			if (throwOnLimit) throw new Error2(ErrorCodes.CONTEXT_OVERFLOW, `Compaction limit exceeded (${String(maxCompactions)})`, { details: { maxCompactions } });
++			return false;
++		}
++		return this.begin({ source: "auto", instruction: TIDE_LEDGER_INSTRUCTION, tide: true, tideTriggerTokens: usedTokens, tideArmedAt: armedAt });
+ 	}
+ 	beginAutoCompaction(throwOnLimit = true) {
+ 		if (this._compacting) return true;
+@@ -237948,7 +237991,8 @@
+ 		try {
+ 			const result = await this.compactionRound(active, data);
+ 			if (this._compacting !== active) throw compactionCancelledReason(active);
+-			this.lastCompactedTokenCount = result.tokensAfter;
++			this.lastCompactedTokenCount = active.tide === true ? Math.max(result.tokensAfter, active.tideTriggerTokens ?? 0) : result.tokensAfter;
++			this._tideFailed = null;
+ 			if (!this.markCompleted(active)) throw compactionCancelledReason(active);
+ 			const { contextSummary: _contextSummary, ...eventResult } = result;
+ 			this.dispatcher.dispatch(new CompactionCompleted({
+@@ -237957,6 +238001,10 @@
+ 			}));
+ 			return result;
+ 		} catch (error) {
++			if (active.tide === true && !active.abortController.signal.aborted && !isAbortError(error)) {
++				this._tideFailed = { armedAt: active.tideArmedAt ?? null, tokenCount: active.tideTriggerTokens ?? 0 };
++				this.lastCompactedTokenCount = Math.max(this.lastCompactedTokenCount ?? 0, active.tideTriggerTokens ?? 0);
++			}
+ 			if (active.abortController.signal.aborted || isAbortError(error)) {
+ 				this.cancelActive(active);
+ 				throw error;
+@@ -237985,7 +238033,9 @@
+ 		this.loopService.flushReminders();
+ 		const originalRaw = [...this.loopService.rawHistory()];
+ 		const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
+-		const cut = planCompactionCut(originalHistory);
++		const tideMode = active.tide === true;
++		const cut = tideMode ? planTideCompactionCut(originalHistory, (message) => this.tokenCounting.estimateMessage(message), TIDE_MIN_TAIL_TOKENS) : planCompactionCut(originalHistory);
++		if (cut === null) throw new Error2(ErrorCodes.COMPACTION_FAILED, "xun-tide: no boundary leaves at least 15,000 tail tokens");
+ 		const anchorIndex = cut.anchorIndex;
+ 		const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex] : void 0;
+ 		const prefixToSummarize = cut.summaryPrefix;
+@@ -238004,7 +238054,7 @@
+ 			const maxContextTokens = resolvedModel.model.maxContextSize ?? 0;
+ 			const defaultCompactionCap = maxContextTokens > 0 ? Math.min(maxContextTokens, DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS) : void 0;
+ 			const compactionMaxOutputSize = resolvedModel.maxOutputSize ?? defaultCompactionCap;
+-			const instruction = renderCompactionInstruction({ customInstruction: data.instruction });
++			const instruction = tideMode ? TIDE_LEDGER_INSTRUCTION : renderCompactionInstruction({ customInstruction: data.instruction });
+ 			const maxAttempts = resolvedModel.compactionMaxAttempts ?? 5;
+ 			let attempt;
+ 			let historyForModel = prefixToSummarize;
+@@ -238091,6 +238141,10 @@
+ 			if (attempt === void 0) throw new APIEmptyResponseError("The compaction response did not contain a usable summary.");
+ 			if (!historySafeToCompact(this.loopService.rawHistory(), originalRaw)) throw this.discardForChangedHistory(active);
+ 			const summary = await this.postProcessSummary(attempt.summary);
++			if (tideMode) {
++				const missingSections = TIDE_LEDGER_SECTIONS.filter((heading) => !summary.includes(heading));
++				if (missingSections.length > 0) throw new Error2(ErrorCodes.COMPACTION_FAILED, `xun-tide: ledger missing sections: ${missingSections.join(" | ")}`);
++			}
+ 			const wireLines = await this.captureWireLines();
+ 			signal.throwIfAborted();
+ 			const recoveryFooter = this.renderRecoveryFooter(wireLines);
+@@ -238118,6 +238172,13 @@
+ 				message: (message) => this.tokenCounting.estimateMessage(message),
+ 				messages: (messages) => this.tokenCounting.estimateMessages(messages)
+ 			}, this.strategy.retentionStrategy);
++			if (tideMode) {
++				const originalTail = originalHistory.slice(cut.compactedCount);
++				const audit = verifyTideVerbatimTail(originalTail, compacted.messages, (message) => this.tokenCounting.estimateMessage(message), TIDE_MIN_TAIL_TOKENS);
++				if (!audit.ok) throw new Error2(ErrorCodes.COMPACTION_FAILED, `xun-tide: verbatim tail invariant failed (${audit.reason}; ${String(audit.tokens)}/${String(TIDE_MIN_TAIL_TOKENS)} tokens)`);
++				compacted.messages = stripAssistantUsageFromCompacted(compacted.messages);
++				active.tideTailTokens = audit.tokens;
++			}
+ 			let tokensAfter = compacted.tokensAfter;
+ 			if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), "compaction", () => {
+ 				tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
+@@ -279801,3 +279862,6 @@
+ 	};
+ };
+ export { appendKernelSessionRecord, appendKernelSessionSystemReminder, applyKernelSubagentSnapshot, bindKernelSessionProfile, createKernelClient, deleteKernelSession, flushKernelSessionRecords, getKernelWorkspaceTrust, importKernelSessionTurns, listKernelAgentProfileContributions, listKernelPluginSystemPrompts, listKernelSessionSkills, listKernelUserTools, parseKernelPluginManifest, readKernelMainAgentPrompt, registerKernelAgentProfile, registerKernelUserTool, resetKernelActiveTools, resolveKernelSessionMedia, setKernelActiveTools, setKernelSessionGenerativeUI, setKernelToolDisclosure, trustKernelWorkspace, untrustKernelWorkspace };
++
++// XUN_CONTEXT_TIDE_0_5_2_TEST_HOOKS — read-only exports for the offline sandbox test only.
++export const __xunTideTest = { TIDE_TRIGGER_TOKENS, TIDE_MIN_TAIL_TOKENS, chooseCompactionMode, planTideCompactionCut, verifyTideVerbatimTail, stripAssistantUsageFromCompacted, buildContextCompactionShape, retainHeadTail, defaultCompactionRetention, estimateMessageTokens, estimateMessagesTokens, AgentFullCompactionService, RuntimeCompactionStrategy, planCompactionCut, DEFAULT_COMPACTION_CONFIG };

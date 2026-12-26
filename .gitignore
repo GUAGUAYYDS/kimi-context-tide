@@ -1,0 +1,9 @@
+# local-only / generated artifacts (never publish the vendor bundle or dist)
+vendor/
+dist/
+build/
+sandbox/
+backups/
+__pycache__/
+*.pyc
+*.log

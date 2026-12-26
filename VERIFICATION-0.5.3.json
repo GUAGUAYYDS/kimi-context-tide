@@ -1,0 +1,23 @@
+{
+  "version": "0.5.3",
+  "kernelAdapterVersion": "0.5.3",
+  "builtAtLocal": "2026-12-25 06:42:03",
+  "builtAtDistribution": "2026-12-24T22:38:44Z",
+  "pluginUnitTests": {
+    "passed": 18,
+    "failed": 0
+  },
+  "kernelE2e": {
+    "passed": 25,
+    "failed": 0
+  },
+  "kernelE2eIncludesTideSourceTagCheck": true,
+  "patchedKernelSha256": "7f5a01f9f37dbc6b9679903c3f30b1a30aad38491bc647649bf73a8ba2fe5c11",
+  "policySha256": "c205f69eba8e7b6bd60b8107ec897cbb06fe194a7c339a087c747ebe2ba34b53",
+  "coreArchiveSha256": "f91156669db85d43318ae75c2a2d3e9eebfd98c7c356c228d1ce28714794ac01",
+  "coreContentSha256": "a66577387eea4ac2107634323bfa1c8ba4e1b92c11f8a7f885c004efdfe44fea",
+  "coreFileCount": 654,
+  "coreUncompressedBytes": 62021455,
+  "vendorManifestSha256": "72d60e749268ced2406319ca07feb6bf1bbd70da3b9a7d765aa99d448e739aa7",
+  "scope": "Offline build and sandbox verification only. The kernel e2e uses deterministic fake summary text and is not a live LLM compaction run. dist/ and vendor/ are not part of this repository."
+}
